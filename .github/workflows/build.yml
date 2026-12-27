@@ -1,61 +1,164 @@
-name: Build and publish NuGet
+name: Release to NuGet
 
 on:
-  pull_request:
-  release:
-    types: [published]
+  push:
+    branches: [main, master]
 
-permissions:
-  contents: read
+permissions: {}
+
+concurrency:
+  group: release-nuget
+  queue: max
 
 jobs:
-  build:
+  release:
+    if: ${{ !github.event.deleted }}
     runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout the pushed commit and release tags
+        uses: actions/checkout@v6
         with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@v5
+          fetch-depth: 0
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
-      - name: Read version from release tag
-        if: github.event_name == 'release'
+
+      - name: Determine next version
+        id: version
+        shell: bash
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
-            echo "::error::Use a tag like v1.2.3 or v1.2.3-beta.1"
-            exit 1
+          stable_tag='^v?(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$'
+
+          tag=$(git tag --points-at "$GITHUB_SHA" |
+            grep -E "$stable_tag" |
+            sort -V |
+            tail -1 || true)
+
+          if [[ -z "$tag" ]]; then
+            latest=$(
+              {
+                git tag | grep -E "$stable_tag" | sed 's/^v//' || true
+
+                dotnet msbuild \
+                  AlJawad.SqlDynamicLinker/AlJawad.SqlDynamicLinker.csproj \
+                  -getProperty:Version -nologo
+              } | grep -E "$stable_tag" | sort -V | tail -1
+            )
+
+            IFS=. read -r major minor patch <<< "${latest:-0.0.0}"
+
+            tag="$major.$minor.$((patch + 1))"
           fi
-          echo "PACKAGE_VERSION=$version" >> "$GITHUB_ENV"
-      - name: Build and test
+
+          version="${tag#v}"
+
+          echo "Release tag: $tag"
+          echo "Package version: $version"
+
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Restore dependencies
+        run: dotnet restore SqlDynamicLinker.sln
+
+      - name: Build
         run: |
-          args=()
-          if [[ -n "$PACKAGE_VERSION" ]]; then args+=("-p:Version=$PACKAGE_VERSION"); fi
-          dotnet test AlJawad.SqlDynamicLinker.Tests/AlJawad.SqlDynamicLinker.Tests.csproj -c Release "${args[@]}"
-      - uses: actions/upload-artifact@v4
-        if: github.event_name == 'release'
+          dotnet build SqlDynamicLinker.sln \
+            --configuration Release \
+            --no-restore \
+            -p:Version=${{ steps.version.outputs.version }} \
+            -p:GeneratePackageOnBuild=false
+
+      - name: Run unit tests
+        run: |
+          dotnet test \
+            AlJawad.SqlDynamicLinker.Tests/AlJawad.SqlDynamicLinker.Tests.csproj \
+            --configuration Release \
+            --no-build \
+            --verbosity normal
+
+      - name: Generate NuGet package
+        run: |
+          dotnet pack \
+            AlJawad.SqlDynamicLinker/AlJawad.SqlDynamicLinker.csproj \
+            --configuration Release \
+            --no-build \
+            --output ./artifacts \
+            -p:Version=${{ steps.version.outputs.version }} \
+            -p:PackageVersion=${{ steps.version.outputs.version }} \
+            -p:GeneratePackageOnBuild=false
+
+      - name: Upload NuGet package
+        uses: actions/upload-artifact@v4
         with:
-          name: nuget
-          path: AlJawad.SqlDynamicLinker/bin/Release/AlJawad.SqlDynamicLinker.${{ env.PACKAGE_VERSION }}.nupkg
+          name: nuget-package
+          path: ./artifacts/*.nupkg
           if-no-files-found: error
 
+      - name: Tag the commit and publish a GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if ! git rev-parse --verify --quiet "refs/tags/$TAG"; then
+            git tag "$TAG" "$GITHUB_SHA"
+            git push origin "refs/tags/$TAG"
+          fi
+
+          if ! gh release view "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --json url --jq .url; then
+
+            gh release create "$TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --verify-tag \
+              --title "$TAG" \
+              --generate-notes \
+              ./artifacts/*.nupkg
+          fi
+
   publish:
-    needs: build
-    if: github.event_name == 'release' && github.repository == 'adhamkhwaldeh/SqlDynamicLinker'
+    needs: release
     runs-on: ubuntu-latest
     environment: production
+
     permissions:
+      contents: read
       id-token: write
+
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v5
         with:
-          name: nuget
-          path: packages
-      - uses: NuGet/login@v1
+          dotnet-version: '10.0.x'
+
+      - name: Download NuGet package
+        uses: actions/download-artifact@v4
+        with:
+          name: nuget-package
+          path: ./artifacts
+
+      - name: Authenticate with NuGet
+        uses: NuGet/login@v1
         id: login
         with:
           user: AdhamAlkhawalda
-      - name: Publish to NuGet.org
+
+      - name: Publish to NuGet
         env:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
-        run: dotnet nuget push packages/*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
+        run: |
+          dotnet nuget push "./artifacts/*.nupkg" \
+            --api-key "$NUGET_API_KEY" \
+            --source https://api.nuget.org/v3/index.json \
+            --skip-duplicate
