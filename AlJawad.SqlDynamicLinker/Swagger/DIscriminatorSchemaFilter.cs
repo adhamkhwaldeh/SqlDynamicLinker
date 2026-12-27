@@ -12,7 +12,7 @@ namespace AlJawad.SqlDynamicLinker.Swagger
 {
     public class DiscriminatorSchemaFilter : ISchemaFilter
     {
-        public void Apply(IOpenApiSchema inputSchema, SchemaFilterContext context)
+        public void Apply(IOpenApiSchema schema, SchemaFilterContext context)
         {
             if (inputSchema is not OpenApiSchema schema)
                 return;
@@ -54,7 +54,13 @@ namespace AlJawad.SqlDynamicLinker.Swagger
             // Fix collections of FilterBase
             if (context.Type == typeof(List<EntityBaseFilter>) || context.Type == typeof(IEnumerable<EntityBaseFilter>))
             {
-                schema.Items = context.SchemaGenerator.GenerateSchema(typeof(EntityBaseFilter), context.SchemaRepository);
+                // In Microsoft.OpenApi v2, IOpenApiSchema properties like Type and Items are read-only on the interface.
+                // We cast to the concrete OpenApiSchema to set them. This is the standard implementation used by Swashbuckle.
+                if (schema is OpenApiSchema openApiSchema)
+                {
+                    openApiSchema.Type = JsonSchemaType.Array;
+                    openApiSchema.Items = context.SchemaGenerator.GenerateSchema(typeof(EntityBaseFilter), context.SchemaRepository) as OpenApiSchema;
+                }
             }
         }
     }
