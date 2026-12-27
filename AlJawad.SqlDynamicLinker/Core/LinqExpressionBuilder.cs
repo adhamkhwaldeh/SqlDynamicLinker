@@ -120,7 +120,7 @@ namespace AlJawad.SqlDynamicLinker.Core
             var index = _values.Count;
             var name = entityFilter.DataName;
 
-            bool shouldApplyIgnoreCase = ignoreCase && IsIgnoreCaseSupported(entityFilter.Operator);
+            bool shouldApplyIgnoreCase = ignoreCase && IsTextValue(entityFilter.Value) && IsIgnoreCaseSupported(entityFilter.Operator);
 
             var value = NormalizeValue(entityFilter.Value, shouldApplyIgnoreCase, entityFilter.IsLongArray);
 
@@ -225,7 +225,7 @@ namespace AlJawad.SqlDynamicLinker.Core
                 var value = entityFilter.ValueList[i];
                 var logic = entityFilter.InnerLogicList[i];
 
-                bool shouldApplyIgnoreCase = ignoreCase && IsIgnoreCaseSupported(originalOperator);
+                bool shouldApplyIgnoreCase = ignoreCase && IsTextValue(value) && IsIgnoreCaseSupported(originalOperator);
 
                 value = NormalizeValue(value, shouldApplyIgnoreCase);
 
@@ -234,7 +234,7 @@ namespace AlJawad.SqlDynamicLinker.Core
 
                 string propertyExpression = shouldApplyIgnoreCase ? $"{nameProperty}.ToLower()" : nameProperty;
 
-                if (value is JArray || value is Array)
+                if (value is Array or IEnumerable<string>)
                 {
                     tmpExpression.Append($"{negation}@{_values.Count}.Contains({propertyExpression})");
                 }
@@ -272,6 +272,10 @@ namespace AlJawad.SqlDynamicLinker.Core
 
             _expression.Append(tmpExpression);
         }
+
+        private static bool IsTextValue(object value) =>
+            value is string or IEnumerable<string> ||
+            (value is JArray items && items.Count > 0 && items.All(item => item.Type == JTokenType.String));
 
         private bool IsIgnoreCaseSupported(string op)
         {
@@ -390,7 +394,7 @@ namespace AlJawad.SqlDynamicLinker.Core
                 if (shouldApplyIgnoreCase) innerProp += ".ToLower()";
                 _expression.Append($"{name}.Any(@{index}.Contains({innerProp}))");
             }
-            else if (entityFilter.Value is JArray || entityFilter.Value is Array)
+            else if (value is Array or IEnumerable<string>)
             {
                 string propertyExpression = shouldApplyIgnoreCase ? $"{name}.ToLower()" : name;
                 _expression.Append($"{negation}@{index}.Contains({propertyExpression})");
