@@ -1,5 +1,5 @@
 ﻿using AlJawad.SqlDynamicLinker.Models;
-using Microsoft.OpenApi.Models;
+using Microsoft.OpenApi;
 using Swashbuckle.AspNetCore.SwaggerGen;
 using System;
 using System.Collections.Generic;
@@ -12,14 +12,16 @@ namespace AlJawad.SqlDynamicLinker.Swagger
 {
     public class DiscriminatorSchemaFilter : ISchemaFilter
     {
-        public void Apply(OpenApiSchema schema, SchemaFilterContext context)
+        public void Apply(IOpenApiSchema inputSchema, SchemaFilterContext context)
         {
-           if(context.Type == typeof(EntityBaseFilter))
+            if (inputSchema is not OpenApiSchema schema)
+                return;
+            if (context.Type == typeof(EntityBaseFilter))
             {
                // schema.Description =
                //"This is a polymorphic type. Use 'type' = 'dog' or 'cat' to indicate the subtype.";
 
-                schema.OneOf = new List<OpenApiSchema>
+                schema.OneOf = new List<IOpenApiSchema>
             {
                 context.SchemaGenerator.GenerateSchema(typeof(EntityFilter), context.SchemaRepository),
                 context.SchemaGenerator.GenerateSchema(typeof(EntityMultilpleConditionsFilter), context.SchemaRepository),
