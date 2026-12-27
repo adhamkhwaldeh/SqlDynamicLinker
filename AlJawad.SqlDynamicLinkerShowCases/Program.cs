@@ -12,7 +12,11 @@ using Microsoft.Extensions.Options;
 var builder = WebApplication.CreateBuilder(args);
 
 // Register AutoMapper scanning the current assembly (or specify types)
-builder.Services.AddAutoMapper(typeof(Program));
+//builder.Services.AddAutoMapper(typeof(Program));
+builder.Services.AddAutoMapper(
+    cfg => { },
+    Assembly.GetExecutingAssembly()
+);
 
 // Register controllers
 builder.Services.AddControllers().AddJsonOptions(
