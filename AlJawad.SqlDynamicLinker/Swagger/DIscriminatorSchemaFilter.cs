@@ -12,7 +12,7 @@ namespace AlJawad.SqlDynamicLinker.Swagger
 {
     public class DiscriminatorSchemaFilter : ISchemaFilter
     {
-        public void Apply(IOpenApiSchema schema, SchemaFilterContext context)
+        public void Apply(IOpenApiSchema inputSchema, SchemaFilterContext context)
         {
             if (inputSchema is not OpenApiSchema schema)
                 return;
