@@ -1,0 +1,61 @@
+name: Build and publish NuGet
+
+on:
+  pull_request:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Read version from release tag
+        if: github.event_name == 'release'
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo "::error::Use a tag like v1.2.3 or v1.2.3-beta.1"
+            exit 1
+          fi
+          echo "PACKAGE_VERSION=$version" >> "$GITHUB_ENV"
+      - name: Build and test
+        run: |
+          args=()
+          if [[ -n "$PACKAGE_VERSION" ]]; then args+=("-p:Version=$PACKAGE_VERSION"); fi
+          dotnet test AlJawad.SqlDynamicLinker.Tests/AlJawad.SqlDynamicLinker.Tests.csproj -c Release "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'release'
+        with:
+          name: nuget
+          path: AlJawad.SqlDynamicLinker/bin/Release/AlJawad.SqlDynamicLinker.${{ env.PACKAGE_VERSION }}.nupkg
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name == 'release' && github.repository == 'adhamkhwaldeh/SqlDynamicLinker'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: nuget
+          path: packages
+      - uses: NuGet/login@v1
+        id: login
+        with:
+          user: AdhamAlkhawalda
+      - name: Publish to NuGet.org
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: dotnet nuget push packages/*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
