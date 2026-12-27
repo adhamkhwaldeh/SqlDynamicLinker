@@ -23,6 +23,37 @@ namespace AlJawad.SqlDynamicLinker.Tests
 
     public class FilterTests
     {
+        [Fact]
+        public void IgnoreCase_SkipsNumericValuesAndArrays()
+        {
+            var builder = new AlJawad.SqlDynamicLinker.Core.LinqExpressionBuilder();
+            foreach (var value in new object[] { 1, new[] { 1, 2 }, new Newtonsoft.Json.Linq.JArray(1, 2) })
+            {
+                builder.Build(new EntityFilter
+                {
+                    DataName = "Id", Value = value, IgnoreCase = true,
+                    Operator = value is int ? EntityFilterOperators.Equal : EntityFilterOperators.Contains
+                });
+
+                Assert.Contains("Id", builder.Expression);
+                Assert.DoesNotContain("ToLower", builder.Expression);
+            }
+        }
+
+        [Fact]
+        public void IgnoreCase_LowercasesStringListAndProperty()
+        {
+            var builder = new AlJawad.SqlDynamicLinker.Core.LinqExpressionBuilder();
+            builder.Build(new EntityFilter
+            {
+                DataName = "Name", Operator = EntityFilterOperators.Contains,
+                Value = new List<string> { "BOB", "Ann" }, IgnoreCase = true
+            });
+
+            Assert.Contains("@0.Contains(Name.ToLower())", builder.Expression);
+            Assert.Equal(new[] { "bob", "ann" }, Assert.IsType<string[]>(builder.Parameters[0]));
+        }
+
         private IQueryable<TestEntity> GetTestData()
         {
             return new List<TestEntity>
